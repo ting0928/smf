@@ -11,8 +11,8 @@ import (
 // Access network information (NetLoc) reported to the PCF, TS 29.512 clauses 4.2.4.9 and 4.2.5.4.
 
 // SmPolicySuppFeat lists the Npcf_SMPolicyControl features supported by the SMF
-// (TS 29.512 clause 5.8): features 1 to 4 and NetLoc (6).
-const SmPolicySuppFeat = "2F"
+// (TS 29.512 clause 5.8): features 1 to 4, UMC (5) and NetLoc (6).
+const SmPolicySuppFeat = "3F"
 
 // netLocFeature is the number of the "NetLoc" feature of Npcf_SMPolicyControl (TS 29.512 clause 5.8).
 const netLocFeature = 6
