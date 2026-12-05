@@ -335,6 +335,9 @@ func (p *Processor) HandlePDUSessionSMContextCreate(
 		return
 	}
 
+	// Install the usage monitoring URRs (TS 29.512 clause 4.2.6.5.3.1) on the activated data paths.
+	smContext.ApplyUsageMonitoring(smPolicyDecision)
+
 	// generate goroutine to handle PFCP and
 	// reply PDUSessionSMContextCreate rsp immediately
 	needUnlock = false

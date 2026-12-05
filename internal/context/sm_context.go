@@ -220,6 +220,9 @@ type SMContext struct {
 	// Those information will be included in CDR.
 	UrrReports []UsageReport
 
+	// Usage monitoring control (TS 29.512 clause 4.2.6.5.3), see usage_monitoring.go
+	UsageMonitoring *UsageMonitoring
+
 	// Charging Related
 	ChargingDataRef string
 	// Each PDU session has a unique charging id
