@@ -140,12 +140,20 @@ func BuildSessionModificationRequest(
 			qer.State = context.RULE_REMOVE
 			continue
 		}
-		if qer.State == context.RULE_INITIAL {
+		switch qer.State {
+		case context.RULE_INITIAL:
 			createQER, err := newCreateQERIE(qer)
 			if err != nil {
 				return nil, fmt.Errorf("build Session Modification QER %d: %w", qer.QERID, err)
 			}
 			ies = append(ies, createQER)
+		case context.RULE_UPDATE:
+			// Session-AMBR changed (see SMContext.ApplySessionAmbr).
+			updateQER, err := newUpdateQERIE(qer)
+			if err != nil {
+				return nil, fmt.Errorf("build Session Modification QER %d: %w", qer.QERID, err)
+			}
+			ies = append(ies, updateQER)
 		}
 		qer.State = context.RULE_CREATE
 	}

@@ -153,6 +153,11 @@ func (p *Processor) enforceSmPolicyDecision(
 	// New usage monitoring thresholds (TS 29.512 clauses 4.2.4.10 and 4.2.6.5.3).
 	smContext.ApplyUsageMonitoring(decision)
 
+	// Changed Session-AMBR (TS 29.512 clause 4.2.6.3): Update QER on the UPFs (TS 29.244).
+	if _, err := smContext.ApplySessionAmbr(); err != nil {
+		return err
+	}
+
 	smContext.SendUpPathChgNotification("EARLY", SendUpPathChgEventExposureNotification)
 
 	p.ActivateUPFSession(smContext, nil)

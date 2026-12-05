@@ -1097,7 +1097,7 @@ func (state *PFCPState) hasPendingChanges(c *smf_context.SMContext) bool {
 		}
 	}
 	for _, qer := range state.qerList {
-		if qer.State == smf_context.RULE_INITIAL {
+		if qer.State == smf_context.RULE_INITIAL || qer.State == smf_context.RULE_UPDATE {
 			return true
 		}
 	}
