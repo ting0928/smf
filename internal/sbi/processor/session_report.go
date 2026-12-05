@@ -3,6 +3,7 @@ package processor
 import (
 	"fmt"
 	"net"
+	"slices"
 
 	"github.com/wmnsk/go-pfcp/ie"
 	"github.com/wmnsk/go-pfcp/message"
@@ -103,10 +104,13 @@ func (p *Processor) HandleSessionReportRequest(
 			logger.PfcpLog.Error("PFCP Session Report Request has USAR but no Usage Report")
 			return ie.CauseMandatoryIEMissing, remoteSEID
 		}
+		reported := len(smContext.UrrReports)
 		if err := smContext.HandleReportsAtomically(request.UsageReport, upfNodeID, ""); err != nil {
 			logger.PfcpLog.Errorf("decode PFCP Session Report Usage Report: %v", err)
 			return ie.CauseMandatoryIEIncorrect, remoteSEID
 		}
+		// Usage monitoring (TS 29.512 clause 4.2.4.10): the usage reports of this request.
+		p.reportAccumulatedUsage(smContext, slices.Clone(smContext.UrrReports[reported:]))
 		p.ReportUsageAndUpdateQuota(smContext)
 	}
 

@@ -150,6 +150,9 @@ func (p *Processor) enforceSmPolicyDecision(
 		return err
 	}
 
+	// New usage monitoring thresholds (TS 29.512 clauses 4.2.4.10 and 4.2.6.5.3).
+	smContext.ApplyUsageMonitoring(decision)
+
 	smContext.SendUpPathChgNotification("EARLY", SendUpPathChgEventExposureNotification)
 
 	p.ActivateUPFSession(smContext, nil)

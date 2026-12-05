@@ -82,7 +82,10 @@ func (c *SMContext) ApplyUsageMonitoring(decision *models.Pcf_SMPolCtrl_SmPolicy
 	umID := sessionRule.RefUmData
 	umData := um.UmDecs[umID]
 	if umData == nil {
-		c.Log.Warnf("UMC: session rule refers to unknown usage monitoring data [%s]", umID)
+		// Nothing to do either if the monitoring was stopped (see ApplyUsageReportResponse).
+		if _, stopped := um.urrIDs[umID]; !stopped {
+			c.Log.Warnf("UMC: session rule refers to unknown usage monitoring data [%s]", umID)
+		}
 		return
 	}
 	if umData.VolumeThreshold <= 0 {
@@ -124,7 +127,9 @@ func (c *SMContext) installMonitoringUrr(node *DataPathNode, umID string, urrID 
 	if urr == nil {
 		var err error
 		urr, err = node.UPF.AddURR(urrID,
-			NewMeasureInformation(false, false), // measure after QoS enforcement
+			// Measured after QoS enforcement. MNOP (packet counts) also keeps the URR from being
+			// mistaken for a charging URR (IsChargingRelatedUrr).
+			NewMeasureInformation(true, false),
 			newTotalVolumeThreshold(threshold))
 		if err != nil {
 			c.Log.Errorf("UMC: add URR[%d] on UPF[%s]: %v", urrID, upfID, err)
