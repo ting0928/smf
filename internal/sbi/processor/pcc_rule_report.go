@@ -63,7 +63,15 @@ func (p *Processor) enforceSmPolicyUpdateResponse(
 	}
 	smContext.SMLock.Lock()
 	defer smContext.SMLock.Unlock()
+	p.enforceSmPolicyUpdateResponseLocked(smContext, decision)
+}
 
+func (p *Processor) enforceSmPolicyUpdateResponseLocked(
+	smContext *smf_context.SMContext, decision *models.Pcf_SMPolCtrl_SmPolicyDecision,
+) {
+	if decision == nil || reflect.ValueOf(*decision).IsZero() {
+		return
+	}
 	// The decision is enforced in any case, so that its other policies, e.g. the PCC rules it
 	// removes, apply even if some of its PCC rules fail again.
 	err := p.enforceSmPolicyDecision(smContext, decision)

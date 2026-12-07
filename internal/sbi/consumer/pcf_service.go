@@ -343,11 +343,13 @@ func (s *npcfService) SendSMPolicyAssociationTerminationContext(
 	_, err = client.IndividualSMPolicyDocumentApi.DeleteSMPolicy(ctx, request)
 	// A previous deletion can have succeeded even if its reply was lost.
 	if apiError, ok := err.(openapi.GenericOpenAPIError); ok && apiError.ErrorStatus == http.StatusNotFound {
+		smContext.CompleteUsageMonitoringDelete()
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("SM Policy termination failed: %v", err)
 	}
+	smContext.CompleteUsageMonitoringDelete()
 	return nil
 }
 

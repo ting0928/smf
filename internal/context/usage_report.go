@@ -15,6 +15,12 @@ import (
 // other URRs are ignored. The UPF reports the usage since its last report (TS 29.244 clause
 // 5.2.2.3.1), which is what the SMF reports to the PCF.
 func (c *SMContext) AccuUsageReports(reports []UsageReport) []models.Pcf_SMPolCtrl_AccuUsageReport {
+	c.monitoringMu.Lock()
+	defer c.monitoringMu.Unlock()
+	return c.accuUsageReportsLocked(reports)
+}
+
+func (c *SMContext) accuUsageReportsLocked(reports []UsageReport) []models.Pcf_SMPolCtrl_AccuUsageReport {
 	if c.UsageMonitoring == nil {
 		return nil
 	}
@@ -51,6 +57,8 @@ func (c *SMContext) AccuUsageReports(reports []UsageReport) []models.Pcf_SMPolCt
 // The new thresholds are enforced with the rest of the decision (ApplyUsageMonitoring). The
 // monitoring URRs of a stopped usage monitoring data stay on the UPFs, their reports are ignored.
 func (c *SMContext) ApplyUsageReportResponse(umIDs []string, decision *models.Pcf_SMPolCtrl_SmPolicyDecision) {
+	c.monitoringMu.Lock()
+	defer c.monitoringMu.Unlock()
 	if c.UsageMonitoring == nil {
 		return
 	}

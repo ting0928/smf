@@ -11,9 +11,8 @@ import (
 	"github.com/free5gc/smf/internal/pfcp/pfcptype"
 )
 
-// HandleReports converts every valid grouped go-pfcp Usage Report IE into the
-// charging domain records consumed by the CHF flow. It returns the decode
-// errors after preserving the valid reports in the same PFCP message.
+// HandleReports decodes each valid grouped go-pfcp Usage Report IE and records it
+// for charging or usage monitoring. It returns decode errors after preserving valid reports.
 func (smContext *SMContext) HandleReports(
 	reports []*ie.IE,
 	nodeID pfcptype.NodeID,
@@ -52,6 +51,13 @@ func (smContext *SMContext) handleReports(
 			decodeErrors = append(decodeErrors, fmt.Errorf("usage report[%d]: %w", index, err))
 			continue
 		}
+		if !report.ReportIdentity.valid() {
+			if _, monitoring := smContext.MonitoringUmID(report.UrrId); monitoring {
+				decodeErrors = append(decodeErrors, fmt.Errorf(
+					"usage report[%d]: missing UR-SEQN for monitoring URR ID %d", index, report.UrrId))
+				continue
+			}
+		}
 		decoded = append(decoded, report)
 	}
 	if atomicBatch && len(decodeErrors) != 0 {
@@ -63,8 +69,11 @@ func (smContext *SMContext) handleReports(
 			report.UrrId, report.UpfId, report.ReportTpye, report.TotalVolume,
 			report.UplinkVolume, report.DownlinkVolume,
 		)
-		smContext.UrrReports = append(smContext.UrrReports, report)
 	}
+	smContext.usageReportMu.Lock()
+	smContext.UrrReports = append(smContext.UrrReports, decoded...)
+	smContext.usageReportMu.Unlock()
+	smContext.RecordUsageMonitoringReports(decoded)
 	return errors.Join(decodeErrors...)
 }
 
@@ -81,7 +90,7 @@ func usageReportFromIE(
 		return UsageReport{}, fmt.Errorf("decode grouped IE: %w", err)
 	}
 
-	var urrIDIE, volumeIE, triggerIE *ie.IE
+	var urrIDIE, volumeIE, triggerIE, urSeqIE *ie.IE
 	for _, child := range children {
 		if child == nil {
 			continue
@@ -93,6 +102,8 @@ func usageReportFromIE(
 			volumeIE = child
 		case ie.UsageReportTrigger:
 			triggerIE = child
+		case ie.URSEQN:
+			urSeqIE = child
 		}
 	}
 	if urrIDIE == nil {
@@ -108,13 +119,22 @@ func usageReportFromIE(
 	if _, err = triggerIE.UsageReportTrigger(); err != nil {
 		return UsageReport{}, fmt.Errorf("decode Usage Report Trigger for URR ID %d: %w", urrID, err)
 	}
+	var identity UsageReportIdentity
+	if urSeqIE != nil {
+		identity.UsageReportSequenceNumber, err = urSeqIE.URSEQN()
+		if err != nil {
+			return UsageReport{}, fmt.Errorf("decode UR-SEQN for URR ID %d: %w", urrID, err)
+		}
+		identity.HasUsageReportSequenceNumber = true
+	}
 
 	report := UsageReport{
-		UrrId:      urrID,
-		UpfId:      upfID,
-		ReportTpye: identityTriggerType(triggerIE),
+		UrrId:          urrID,
+		UpfId:          upfID,
+		ReportTpye:     identityTriggerType(triggerIE),
+		ReportIdentity: identity,
 	}
-	if override != "" {
+	if override != "" && report.ReportTpye != models.Chf_ConvCharging_TriggerType_FINAL {
 		report.ReportTpye = override
 	}
 	if volumeIE == nil {
@@ -136,6 +156,8 @@ func usageReportFromIE(
 
 func identityTriggerType(trigger *ie.IE) models.Chf_ConvCharging_TriggerType {
 	switch {
+	case trigger.HasTERMR():
+		return models.Chf_ConvCharging_TriggerType_FINAL
 	case trigger.HasVOLTH():
 		return models.Chf_ConvCharging_TriggerType_QUOTA_THRESHOLD
 	case trigger.HasVOLQU():
@@ -147,8 +169,6 @@ func identityTriggerType(trigger *ie.IE) models.Chf_ConvCharging_TriggerType {
 	case trigger.HasIMMER():
 		logger.PduSessLog.Trace("Reports Query by SMF, trigger should be filled later")
 		return ""
-	case trigger.HasTERMR():
-		return models.Chf_ConvCharging_TriggerType_FINAL
 	default:
 		logger.PduSessLog.Trace("Report is not a charging trigger")
 		return ""

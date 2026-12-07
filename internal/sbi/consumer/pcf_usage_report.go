@@ -1,7 +1,9 @@
 package consumer
 
 import (
+	"context"
 	"fmt"
+	"time"
 
 	"github.com/free5gc/openapi/models"
 	"github.com/free5gc/openapi/pcf/SMPolCtrl"
@@ -30,6 +32,8 @@ func (s *npcfService) SendSMPolicyAssociationUpdateByUsageReport(
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 
 	request := &SMPolCtrl.UpdateSMPolicyRequest{
 		SmPolicyId: &smPolicyID,
@@ -42,7 +46,7 @@ func (s *npcfService) SendSMPolicyAssociationUpdateByUsageReport(
 	}
 	rsp, err := client.IndividualSMPolicyDocumentApi.UpdateSMPolicy(ctx, request)
 	if err != nil {
-		return nil, fmt.Errorf("update sm policy [%s] with accumulated usage reports failed: %s", smPolicyID, err)
+		return nil, fmt.Errorf("update sm policy [%s] with accumulated usage reports failed: %w", smPolicyID, err)
 	}
 	if rsp == nil {
 		return nil, nil

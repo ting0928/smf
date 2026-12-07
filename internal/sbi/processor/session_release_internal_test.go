@@ -24,6 +24,7 @@ import (
 	smf_context "github.com/free5gc/smf/internal/context"
 	"github.com/free5gc/smf/internal/pfcp/pfcptype"
 	"github.com/free5gc/smf/pkg/factory"
+	"github.com/free5gc/util/idgenerator"
 )
 
 func TestChargingReleaseInProgressBlocksCleanup(t *testing.T) {
@@ -334,6 +335,43 @@ func TestChargingCleanupRetriesOnlyIncompleteStages(t *testing.T) {
 	require.Equal(t, int32(1), notifications.Load())
 	require.False(t, self.Ues.UeExists(sm.Supi))
 	require.False(t, sm.SdmCounted)
+}
+
+func TestPolicyCleanupRetainsFinalUsageUntilPersistenceRecovers(t *testing.T) {
+	p, sm := chargingReleaseOrderSession(t)
+	sm.SMPolicyID = chargingReleaseOrderPolicyID
+	sm.SmPolicySuppFeat = "3F"
+	sm.SelectedSessionRuleID = "session"
+	sm.SessionRules["session"] = smf_context.NewSessionRule(&models.Pcf_SMPolCtrl_SessionRule{RefUmData: "limit"})
+	sm.UrrIDGenerator = idgenerator.NewGenerator(9, 9)
+	sm.Tunnel = &smf_context.UPTunnel{}
+	sm.ApplyUsageMonitoring(&models.Pcf_SMPolCtrl_SmPolicyDecision{
+		UmDecs: map[string]*models.Pcf_SMPolCtrl_UsageMonitoringData{"limit": {UmId: "limit", VolumeThreshold: 500}},
+	})
+	sm.RecordUsageMonitoringReports([]smf_context.UsageReport{{
+		UpfId: "upf-a", UrrId: 9, TotalVolume: 32, ReportTpye: models.Chf_ConvCharging_TriggerType_FINAL,
+		ReportIdentity: smf_context.UsageReportIdentity{HasUsageReportSequenceNumber: true},
+	}})
+	var attempts atomic.Int32
+	server := chargingReleaseOrderServer(t, func(w http.ResponseWriter, r *http.Request) {
+		var deletion models.Pcf_SMPolCtrl_SmPolicyDeleteData
+		if err := json.NewDecoder(r.Body).Decode(&deletion); err != nil || len(deletion.AccuUsageReports) != 1 ||
+			deletion.AccuUsageReports[0].VolUsage != 32 {
+			t.Errorf("unexpected final usage: %+v, %v", deletion.AccuUsageReports, err)
+		}
+		if attempts.Add(1) == 1 {
+			chargingReleaseOrderFailure(t, w)
+		} else {
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
+	sm.SelectedPCFProfile = chargingReleaseOrderProfile(models.Nrf_NFMgmt_ServiceName_NPCF_SMPOLICYCONTROL, server.URL)
+	work := &chargingReleaseContinuation{sm: sm, cleanupRetries: smContextCleanupMaxRetries}
+	require.False(t, p.releaseNFResources(context.Background(), work))
+	require.False(t, work.pcfCleanupDone)
+	require.True(t, p.releaseNFResources(context.Background(), work))
+	require.EqualValues(t, 2, attempts.Load())
+	require.Empty(t, sm.SMPolicyID)
 }
 
 func TestChargingCleanupCapsPCFAndUDMRetriesIndependently(t *testing.T) {

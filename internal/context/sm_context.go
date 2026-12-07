@@ -95,7 +95,8 @@ type UsageReport struct {
 	UplinkPktNum   uint64
 	DownlinkPktNum uint64
 
-	ReportTpye models.Chf_ConvCharging_TriggerType
+	ReportTpye     models.Chf_ConvCharging_TriggerType
+	ReportIdentity UsageReportIdentity
 }
 
 var TeidGenerator *idgenerator.IDGenerator
@@ -219,6 +220,9 @@ type SMContext struct {
 	// Cache the usage reports, sent from UPF
 	// Those information will be included in CDR.
 	UrrReports []UsageReport
+
+	monitoringMu  sync.Mutex
+	usageReportMu sync.Mutex
 
 	// Usage monitoring control (TS 29.512 clause 4.2.6.5.3), see usage_monitoring.go
 	UsageMonitoring *UsageMonitoring

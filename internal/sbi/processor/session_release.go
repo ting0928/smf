@@ -83,6 +83,11 @@ func (p *Processor) releaseNFResources(ctx context.Context, work *chargingReleas
 	// Delete policy-owned charging data after settlement succeeds or is explicitly abandoned.
 	if !work.pcfCleanupDone && smContext.SMPolicyID != "" {
 		if err := p.Consumer().SendSMPolicyAssociationTerminationContext(ctx, smContext); err != nil {
+			if work.cleanupRetries >= smContextCleanupMaxRetries && len(smContext.UsageMonitoringDeleteReports()) != 0 {
+				work.retryAt = time.Now().Add(time.Minute)
+				smContext.Log.Errorf("Retain unsettled monitoring usage for PCF termination retry: %v", err)
+				return false
+			}
 			if work.scheduleCleanupRetry("PCF SM policy termination", err) {
 				return false
 			}

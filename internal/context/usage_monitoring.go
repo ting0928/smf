@@ -26,6 +26,12 @@ type UsageMonitoring struct {
 	urrIDs map[string]uint32
 	// umIDs maps a monitoring URR ID back to its umId.
 	umIDs map[uint32]string
+
+	pending     map[usageMonitoringReportKey]models.Pcf_SMPolCtrl_AccuUsageReport
+	terminal    map[usageMonitoringReportKey]models.Pcf_SMPolCtrl_AccuUsageReport
+	seen        map[usageMonitoringReportKey]struct{}
+	inFlight    *UsageMonitoringUpdate
+	terminating bool
 }
 
 func (c *SMContext) usageMonitoring() *UsageMonitoring {
@@ -48,6 +54,8 @@ func (c *SMContext) UmcSupported() bool {
 // MonitoringUmID returns the umId monitored by the URR urrID, or false if urrID is not a
 // usage monitoring URR.
 func (c *SMContext) MonitoringUmID(urrID uint32) (string, bool) {
+	c.monitoringMu.Lock()
+	defer c.monitoringMu.Unlock()
 	if c.UsageMonitoring == nil {
 		return "", false
 	}
@@ -65,6 +73,8 @@ func (c *SMContext) ApplyUsageMonitoring(decision *models.Pcf_SMPolCtrl_SmPolicy
 	if decision == nil || !c.UmcSupported() {
 		return
 	}
+	c.monitoringMu.Lock()
+	defer c.monitoringMu.Unlock()
 	um := c.usageMonitoring()
 	for umID, umData := range decision.UmDecs {
 		if umData == nil {

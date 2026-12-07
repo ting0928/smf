@@ -190,19 +190,18 @@ func CompleteAccessNetworkInfoReport(report *models.Pcf_SMPolCtrl_SmPolicyUpdate
 	}
 }
 
-// SmPolicyDeleteData returns the data provided to the PCF when terminating the SM policy
-// association: the access network information if NetLoc is supported (TS 29.512 clauses 4.2.5.2
-// and 4.2.5.4).
+// SmPolicyDeleteData returns the access network information and usage monitoring reports
+// for policy deletion.
 func (c *SMContext) SmPolicyDeleteData() models.Pcf_SMPolCtrl_SmPolicyDeleteData {
 	var deleteData models.Pcf_SMPolCtrl_SmPolicyDeleteData
-	if !c.NetLocSupported() {
-		return deleteData
+	if c.NetLocSupported() {
+		if deleteData.UserLocationInfo = c.PolicyUserLocation(); deleteData.UserLocationInfo == nil {
+			deleteData.ServingNetwork = c.PolicyServingNetwork()
+		}
+		deleteData.UserLocationInfoTime = userLocationTime(deleteData.UserLocationInfo, c.ueLocationReceivedAt)
+		deleteData.UeTimeZone = c.PolicyUeTimeZone()
 	}
-	if deleteData.UserLocationInfo = c.PolicyUserLocation(); deleteData.UserLocationInfo == nil {
-		deleteData.ServingNetwork = c.PolicyServingNetwork()
-	}
-	deleteData.UserLocationInfoTime = userLocationTime(deleteData.UserLocationInfo, c.ueLocationReceivedAt)
-	deleteData.UeTimeZone = c.PolicyUeTimeZone()
+	deleteData.AccuUsageReports = c.UsageMonitoringDeleteReports()
 	return deleteData
 }
 

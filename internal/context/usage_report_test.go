@@ -74,4 +74,134 @@ func TestAccuUsageReports(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("pending reports are idempotent and commit once", func(t *testing.T) {
+		sm, urr := newMonitoredContext(t)
+		identity := smf_context.UsageReportIdentity{
+			UsageReportSequenceNumber: 4, HasUsageReportSequenceNumber: true,
+		}
+		report := smf_context.UsageReport{
+			UrrId: urr.URRID, UpfId: "upf-a", TotalVolume: 100,
+			UplinkVolume: 40, DownlinkVolume: 60, ReportIdentity: identity,
+		}
+		next := report
+		next.TotalVolume, next.UplinkVolume, next.DownlinkVolume = 50, 20, 30
+		next.ReportIdentity.UsageReportSequenceNumber = 5
+		sm.RecordUsageMonitoringReports([]smf_context.UsageReport{
+			report, report, next, {UrrId: urr.URRID + 1000, TotalVolume: 900},
+		})
+		update := sm.BeginUsageMonitoringUpdate()
+		require.NotNil(t, update)
+		require.Equal(t, []models.Pcf_SMPolCtrl_AccuUsageReport{{
+			RefUmIds: "um1", VolUsage: 150, VolUsageUplink: 60, VolUsageDownlink: 90,
+		}}, update.AccuUsageReports)
+		report.ReportTpye = models.Chf_ConvCharging_TriggerType_FINAL
+		sm.RecordUsageMonitoringReports([]smf_context.UsageReport{report})
+		sm.FinishUsageMonitoringUpdate(update, smf_context.UsageMonitoringUpdateAccepted)
+		require.Empty(t, sm.UsageMonitoringDeleteReports())
+	})
+
+	t.Run("explicit threshold rejection stays in the delete payload", func(t *testing.T) {
+		sm, urr := newMonitoredContext(t)
+		sm.RecordUsageMonitoringReports([]smf_context.UsageReport{
+			{UrrId: urr.URRID, UpfId: "upf-a", TotalVolume: 250,
+				ReportIdentity: smf_context.UsageReportIdentity{
+					UsageReportSequenceNumber: 31, HasUsageReportSequenceNumber: true,
+				}},
+		})
+		update := sm.BeginUsageMonitoringUpdate()
+		require.NotNil(t, update)
+		sm.FinishUsageMonitoringUpdate(update, smf_context.UsageMonitoringUpdateRejected)
+		require.Equal(t, []models.Pcf_SMPolCtrl_AccuUsageReport{{
+			RefUmIds: "um1", VolUsage: 250,
+		}}, sm.SmPolicyDeleteData().AccuUsageReports)
+		sm.CompleteUsageMonitoringDelete()
+	})
+	t.Run("unknown threshold delivery is excluded from the delete payload", func(t *testing.T) {
+		sm, urr := newMonitoredContext(t)
+		sm.RecordUsageMonitoringReports([]smf_context.UsageReport{
+			{UrrId: urr.URRID, UpfId: "upf-a", TotalVolume: 250,
+				ReportIdentity: smf_context.UsageReportIdentity{
+					UsageReportSequenceNumber: 23, HasUsageReportSequenceNumber: true,
+				}},
+		})
+		update := sm.BeginUsageMonitoringUpdate()
+		require.NotNil(t, update)
+		sm.FinishUsageMonitoringUpdate(update, smf_context.UsageMonitoringUpdateUnknown)
+		sm.RecordUsageMonitoringReports([]smf_context.UsageReport{
+			{UrrId: urr.URRID, UpfId: "upf-a", TotalVolume: 30,
+				ReportIdentity: smf_context.UsageReportIdentity{
+					UsageReportSequenceNumber: 24, HasUsageReportSequenceNumber: true,
+				}},
+		})
+		want := []models.Pcf_SMPolCtrl_AccuUsageReport{{
+			RefUmIds: "um1", VolUsage: 30,
+		}}
+		require.Equal(t, want, sm.SmPolicyDeleteData().AccuUsageReports)
+		require.Equal(t, want, sm.SmPolicyDeleteData().AccuUsageReports)
+		sm.CompleteUsageMonitoringDelete()
+		require.Empty(t, sm.SmPolicyDeleteData().AccuUsageReports)
+	})
+
+	t.Run("delete waits for an acknowledged threshold update", func(t *testing.T) {
+		sm, urr := newMonitoredContext(t)
+		sm.RecordUsageMonitoringReports([]smf_context.UsageReport{
+			{UrrId: urr.URRID, UpfId: "upf-a", TotalVolume: 300,
+				ReportIdentity: smf_context.UsageReportIdentity{
+					UsageReportSequenceNumber: 29, HasUsageReportSequenceNumber: true,
+				}},
+		})
+		update := sm.BeginUsageMonitoringUpdate()
+		require.NotNil(t, update)
+		reports := make(chan []models.Pcf_SMPolCtrl_AccuUsageReport, 1)
+		started := make(chan struct{})
+		go func() {
+			close(started)
+			reports <- sm.UsageMonitoringDeleteReports()
+		}()
+		<-started
+		select {
+		case <-reports:
+			t.Fatal("policy deletion did not wait for the in-flight threshold update")
+		default:
+		}
+		sm.FinishUsageMonitoringUpdate(update, smf_context.UsageMonitoringUpdateAccepted)
+		require.Empty(t, <-reports)
+	})
+
+	t.Run("terminal reports stay in policy delete during threshold delivery", func(t *testing.T) {
+		sm, urr := newMonitoredContext(t)
+		sm.RecordUsageMonitoringReports([]smf_context.UsageReport{
+			{UrrId: urr.URRID, UpfId: "upf-a", TotalVolume: 300,
+				ReportIdentity: smf_context.UsageReportIdentity{
+					UsageReportSequenceNumber: 29, HasUsageReportSequenceNumber: true,
+				}},
+		})
+		update := sm.BeginUsageMonitoringUpdate()
+		require.NotNil(t, update)
+		require.Equal(t, int64(300), update.AccuUsageReports[0].VolUsage)
+
+		sm.RecordUsageMonitoringReports([]smf_context.UsageReport{
+			{UrrId: urr.URRID, UpfId: "upf-a", TotalVolume: 40,
+				ReportTpye: models.Chf_ConvCharging_TriggerType_FINAL,
+				ReportIdentity: smf_context.UsageReportIdentity{
+					UsageReportSequenceNumber: 30, HasUsageReportSequenceNumber: true,
+				}},
+			{UrrId: urr.URRID, UpfId: "upf-b", TotalVolume: 60,
+				ReportTpye: models.Chf_ConvCharging_TriggerType_FINAL,
+				ReportIdentity: smf_context.UsageReportIdentity{
+					UsageReportSequenceNumber: 31, HasUsageReportSequenceNumber: true,
+				}},
+		})
+
+		reports := make(chan []models.Pcf_SMPolCtrl_AccuUsageReport, 1)
+		go func() {
+			reports <- sm.UsageMonitoringDeleteReports()
+		}()
+		sm.FinishUsageMonitoringUpdate(update, smf_context.UsageMonitoringUpdateAccepted)
+		require.Equal(t, []models.Pcf_SMPolCtrl_AccuUsageReport{{
+			RefUmIds: "um1", VolUsage: 100,
+		}}, <-reports)
+		require.Nil(t, sm.BeginUsageMonitoringUpdate())
+	})
 }
