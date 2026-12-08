@@ -135,10 +135,16 @@ func (p *Processor) enforceSmPolicyDecision(
 	smContext *smf_context.SMContext, decision *models.Pcf_SMPolCtrl_SmPolicyDecision,
 ) error {
 	smContext.CheckState(smf_context.Active)
-	// Wait till the state becomes Active again
-	// TODO: implement waiting in concurrent architecture
-
+	if decision == nil {
+		return fmt.Errorf("SM policy notification has no decision")
+	}
+	prior := smContext.State()
 	smContext.SetState(smf_context.ModificationPending)
+	defer func() {
+		if smContext.State() == smf_context.ModificationPending {
+			smContext.SetState(prior)
+		}
+	}()
 	smContext.RecordSmPolicyDecision(decision)
 
 	// Update SessionRule from decision
@@ -154,13 +160,21 @@ func (p *Processor) enforceSmPolicyDecision(
 	smContext.ApplyUsageMonitoring(decision)
 
 	// Changed Session-AMBR (TS 29.512 clause 4.2.6.3): Update QER on the UPFs (TS 29.244).
-	if _, err := smContext.ApplySessionAmbr(); err != nil {
+	ambrChanged, err := smContext.ApplySessionAmbr()
+	if err != nil {
 		return err
 	}
 
 	smContext.SendUpPathChgNotification("EARLY", SendUpPathChgEventExposureNotification)
 
-	p.ActivateUPFSession(smContext, nil)
+	smContext.SessionAMBRPendingN4 = smContext.SessionAMBRPendingN4 || ambrChanged
+	if accepted := p.ActivateUPFSession(smContext, nil); smContext.SessionAMBRPendingN4 {
+		if !accepted {
+			return fmt.Errorf("UPF did not accept the Session-AMBR modification")
+		}
+		smContext.SessionAMBRPendingN4 = false
+		p.queueSessionAMBRModification(smContext)
+	}
 
 	smContext.SendUpPathChgNotification("LATE", SendUpPathChgEventExposureNotification)
 

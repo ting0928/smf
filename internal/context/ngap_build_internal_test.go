@@ -318,6 +318,42 @@ func TestGoldenBuildPDUSessionResourceSetupRequestTransfer(t *testing.T) {
 	}
 }
 
+func TestBuildPDUSessionResourceSetupRequestTransferExactSessionAMBR(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		uplink   string
+		downlink string
+		wantUL   int64
+		wantDL   int64
+	}{
+		{name: "fractional tiers", uplink: "0.125 Mbps", downlink: "1.5 Mbps", wantUL: 125000, wantDL: 1500000},
+		{name: "existing zero rate", uplink: "0 bps", downlink: "1 Mbps", wantUL: 0, wantDL: 1000000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			smContext := newGSMTestContext()
+			smContext.Tunnel = newTestUPTunnel()
+			smContext.LocalULTeid = 0x101
+			smContext.LocalULTeidForSplitPDUSession = 0x102
+			smContext.SelectedSessionRule().AuthSessAmbr.Uplink = tc.uplink
+			smContext.SelectedSessionRule().AuthSessAmbr.Downlink = tc.downlink
+			encoded, err := BuildPDUSessionResourceSetupRequestTransfer(smContext)
+			require.NoError(t, err)
+			var transfer ngapie.PDUSessionResourceSetupRequestTransfer
+			require.NoError(t, ngapie.UnmarshalBinary(encoded, &transfer))
+			var ambr *ngapie.PDUSessionAggregateMaximumBitRate
+			for _, ie := range transfer.ProtocolIEs.List {
+				if ie.PDUSessionAggregateMaximumBitRate != nil {
+					ambr = ie.PDUSessionAggregateMaximumBitRate
+					break
+				}
+			}
+			require.NotNil(t, ambr)
+			require.Equal(t, tc.wantUL, ambr.PDUSessionAggregateMaximumBitRateUL.Value)
+			require.Equal(t, tc.wantDL, ambr.PDUSessionAggregateMaximumBitRateDL.Value)
+		})
+	}
+}
+
 func TestGoldenBuildPathSwitchRequestAcknowledgeTransfer(t *testing.T) {
 	newAckContext := func(sameAsLocalStored bool) func() *SMContext {
 		return func() *SMContext {

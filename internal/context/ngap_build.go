@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"strconv"
-	"strings"
 
 	"github.com/free5gc/ngap/aper"
 	ngapie "github.com/free5gc/ngap/ie"
@@ -15,33 +13,6 @@ import (
 )
 
 const DefaultNonGBR5QI = 9
-
-// ueAmbrToInt64 replaces the removed ngapConvert.UEAmbrToInt64 helper and
-// keeps its exact conversion behavior.
-func ueAmbrToInt64(modelAmbr string) int64 {
-	tok := strings.Split(modelAmbr, " ")
-	ambr, err := strconv.ParseFloat(tok[0], 64)
-	if err != nil {
-		logger.CtxLog.Warnf("Parse AMBR failed %+v", err)
-		return 0
-	}
-	var unit float64
-	switch tok[1] {
-	case "bps":
-		unit = 1.0
-	case "Kbps":
-		unit = 1000.0
-	case "Mbps":
-		unit = 1000000.0
-	case "Gbps":
-		unit = 1000000000.0
-	case "Tbps":
-		unit = 1000000000000.0
-	default:
-		unit = 1.0
-	}
-	return int64(ambr * unit)
-}
 
 // ipv4AddressToNgap replaces the IPv4 branch of the removed
 // ngapConvert.IPAddressToNgap helper.
@@ -154,6 +125,10 @@ func buildSecurityIndication(ctx *SMContext) *ngapie.SecurityIndication {
 }
 
 func BuildPDUSessionResourceSetupRequestTransfer(ctx *SMContext) ([]byte, error) {
+	rates, err := selectedSessionAMBRRates(ctx)
+	if err != nil {
+		return nil, err
+	}
 	ANUPF := ctx.Tunnel.DataPathPool.GetDefaultPath().FirstDPNode
 	UpNode := ANUPF.UPF
 	teidOctForSplitPDUSession := make([]byte, 4)
@@ -171,10 +146,10 @@ func BuildPDUSessionResourceSetupRequestTransfer(ctx *SMContext) ([]byte, error)
 	ieList = append(ieList, ngapie.PDUSessionResourceSetupRequestTransferIEs{
 		PDUSessionAggregateMaximumBitRate: &ngapie.PDUSessionAggregateMaximumBitRate{
 			PDUSessionAggregateMaximumBitRateDL: &ngapie.BitRate{
-				Value: ueAmbrToInt64(sessRule.AuthSessAmbr.Downlink),
+				Value: rates.downlink.bps,
 			},
 			PDUSessionAggregateMaximumBitRateUL: &ngapie.BitRate{
-				Value: ueAmbrToInt64(sessRule.AuthSessAmbr.Uplink),
+				Value: rates.uplink.bps,
 			},
 		},
 	})

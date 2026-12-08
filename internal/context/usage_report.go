@@ -9,11 +9,9 @@ import (
 
 // Reporting accumulated usage to the PCF, TS 29.512 clause 4.2.4.10.
 
-// AccuUsageReports returns the accumulated usage reports to send to the PCF for the usage reports
-// of reports received from the UPFs: one per usage monitoring data whose monitoring is active,
-// adding up the usage its monitoring URRs (one per anchor UPF) report. The usage reports of the
-// other URRs are ignored. The UPF reports the usage since its last report (TS 29.244 clause
-// 5.2.2.3.1), which is what the SMF reports to the PCF.
+// AccuUsageReports sums the received UPF reports by active usage monitoring data ID.
+// It ignores other URRs. Each report carries usage since that counter's last report
+// (TS 29.244 clause 5.2.2.3.1). A shared access UPF counter can include multiple paths.
 func (c *SMContext) AccuUsageReports(reports []UsageReport) []models.Pcf_SMPolCtrl_AccuUsageReport {
 	c.monitoringMu.Lock()
 	defer c.monitoringMu.Unlock()

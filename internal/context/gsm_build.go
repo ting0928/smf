@@ -32,9 +32,13 @@ func BuildGSMPDUSessionEstablishmentAccept(smContext *SMContext) ([]byte, error)
 		accept.AlwaysonPDUSessInd = &nasie.AlwaysonPDUSessInd{APSI: false}
 	}
 
-	sessAMBR := new(nasie.SessAMBR)
-	if err := sessAMBR.Set(sessRule.AuthSessAmbr.Uplink, sessRule.AuthSessAmbr.Downlink); err != nil {
+	rates, err := selectedSessionAMBRRates(smContext)
+	if err != nil {
 		return nil, err
+	}
+	sessAMBR := &nasie.SessAMBR{
+		UnitUplink: rates.uplink.unit, ValueUplink: rates.uplink.value,
+		UnitDownlink: rates.downlink.unit, ValueDownlink: rates.downlink.value,
 	}
 	accept.SessAMBR = sessAMBR
 

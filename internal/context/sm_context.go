@@ -202,6 +202,7 @@ type SMContext struct {
 	qosDataToQFI            map[string]uint8
 	PacketFilterIDToNASPFID map[string]uint8
 	AMBRQerMap              map[uuid.UUID]uint32
+	SessionAMBRPendingN4    bool
 	QerUpfMap               map[string]uint32
 	AdditionalQosFlows      map[uint8]*QoSFlow // Key: qfi
 	// QoS flows the AN failed to set up or modify, not yet reported to the PCF

@@ -53,13 +53,13 @@ type SendPfcpResult struct {
 	Err    error
 }
 
-// ActivateUPFSession send all datapaths to UPFs and send result to UE
-// It returns after all PFCP response have been returned or timed out,
-// and before sending N1N2MessageTransfer request if it is needed.
+// ActivateUPFSession sends all datapaths to UPFs and sends the result to the UE.
+// It returns after all PFCP responses have been returned or timed out, and before
+// sending an N1N2MessageTransfer request if it is needed.
 func (p *Processor) ActivateUPFSession(
 	smContext *smf_context.SMContext,
 	notifyUeHander func(*smf_context.SMContext, bool),
-) {
+) bool {
 	smContext.Log.Traceln("In ActivateUPFSession")
 
 	pfcpPool := make(map[string]*PFCPState)
@@ -129,6 +129,7 @@ func (p *Processor) ActivateUPFSession(
 	if notifyUeHander != nil {
 		notifyUeHander(smContext, success)
 	}
+	return success
 }
 
 // sendInRounds sends the request of each UPF of states with send, in rounds of
@@ -549,6 +550,24 @@ func (p *Processor) sendSessionModificationRequest(
 	if sessionContext == nil {
 		return nil, fmt.Errorf("PFCP session context for UPF %s does not exist", nodeIPString)
 	}
+	var pendingAMBR *smf_context.QER
+	var pendingState smf_context.RuleState
+	if id, found := smContext.AMBRQerMap[state.upf.GetUUID()]; found {
+		for _, qer := range state.qerList {
+			if qer != nil && qer.QERID == id && (qer.State == smf_context.RULE_UPDATE || qer.State == smf_context.RULE_INITIAL) {
+				pendingAMBR, pendingState = qer, qer.State
+				break
+			}
+		}
+	}
+	if pendingAMBR != nil {
+		defer func() {
+			// The encoder consumes the dirty flag before the UPF has accepted the change.
+			if pendingAMBR != nil {
+				pendingAMBR.State = pendingState
+			}
+		}()
+	}
 	request, err := pfcp_message.BuildSessionModificationRequest(
 		nodeIPString, state.upf.UUID(), smContext,
 		state.pdrList, state.farList, state.barList, state.qerList, state.urrList,
@@ -573,6 +592,7 @@ func (p *Processor) sendSessionModificationRequest(
 	}
 	if response.Cause != nil {
 		if cause, causeErr := response.Cause.Cause(); causeErr == nil && cause == ie.CauseRequestAccepted {
+			pendingAMBR = nil
 			if err = applyCreatedPDRs(response.CreatedPDR, request.CreatePDR, sessionContext, state.pdrList); err != nil {
 				return nil, err
 			}
@@ -929,6 +949,7 @@ func addPathRules(
 }
 
 func (p *Processor) ReleaseTunnel(smContext *smf_context.SMContext) []SendPfcpResult {
+	p.cancelSessionAMBR(smContext.Ref)
 	resChan := make(chan SendPfcpResult)
 
 	deletedPfcpNode := make(map[string]bool)

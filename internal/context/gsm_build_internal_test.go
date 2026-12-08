@@ -278,6 +278,45 @@ func TestGoldenBuildGSMPDUSessionEstablishmentAccept(t *testing.T) {
 	}
 }
 
+func TestBuildGSMPDUSessionEstablishmentAcceptExactSessionAMBR(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		uplink      string
+		downlink    string
+		wantULUnit  nasie.BitRateType
+		wantULValue uint16
+		wantDLUnit  nasie.BitRateType
+		wantDLValue uint16
+	}{
+		{
+			name: "fractional tiers", uplink: "0.125 Mbps", downlink: "1.5 Mbps",
+			wantULUnit: nasie.Rate_1Kbps, wantULValue: 125,
+			wantDLUnit: nasie.Rate_1Kbps, wantDLValue: 1500,
+		},
+		{
+			name: "existing zero rate", uplink: "0 bps", downlink: "1 Mbps",
+			wantULUnit: nasie.Rate_1Kbps, wantULValue: 0,
+			wantDLUnit: nasie.Rate_1Mbps, wantDLValue: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			smContext := newGSMTestContext()
+			smContext.SelectedSessionRule().AuthSessAmbr.Uplink = tc.uplink
+			smContext.SelectedSessionRule().AuthSessAmbr.Downlink = tc.downlink
+			encoded, err := BuildGSMPDUSessionEstablishmentAccept(smContext)
+			require.NoError(t, err)
+			decoded, err := message.ParseGSM(encoded)
+			require.NoError(t, err)
+			accept, ok := decoded.(*message.PDUSessEstAccept)
+			require.True(t, ok)
+			require.Equal(t, tc.wantULUnit, accept.SessAMBR.UnitUplink)
+			require.Equal(t, tc.wantULValue, accept.SessAMBR.ValueUplink)
+			require.Equal(t, tc.wantDLUnit, accept.SessAMBR.UnitDownlink)
+			require.Equal(t, tc.wantDLValue, accept.SessAMBR.ValueDownlink)
+		})
+	}
+}
+
 func TestGoldenBuildGSMPDUSessionEstablishmentReject(t *testing.T) {
 	smContext := newGSMTestContext()
 

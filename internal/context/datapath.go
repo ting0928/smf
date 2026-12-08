@@ -619,42 +619,10 @@ func (dataPath *DataPath) ActivateTunnelAndPDR(
 		logger.PduSessLog.Warn("No Create URR")
 	}
 
-	sessionRule := smContext.SelectedSessionRule()
-
 	// Activate PDR
 	for curDataPathNode := firstDPNode; curDataPathNode != nil; curDataPathNode = curDataPathNode.Next() {
-		var ambrQER *QER
-		currentUUID := curDataPathNode.UPF.uuid
-		if _, okCurrentId := smContext.AMBRQerMap[currentUUID]; !okCurrentId {
-			if newQER, err := curDataPathNode.UPF.AddQER(); err != nil {
-				logger.PduSessLog.Errorln("new QER failed")
-				return err
-			} else {
-				var bitRateKbpsULMBR uint64
-				var bitRateKbpsDLMBR uint64
-				var bitRateConvertErr error
-				bitRateKbpsULMBR, bitRateConvertErr = util.BitRateTokbps(sessionRule.AuthSessAmbr.Uplink)
-				if bitRateConvertErr != nil {
-					logger.PduSessLog.Errorln("Cannot get the unit of ULMBR, please check the settings in web console")
-					return bitRateConvertErr
-				}
-				bitRateKbpsDLMBR, bitRateConvertErr = util.BitRateTokbps(sessionRule.AuthSessAmbr.Downlink)
-				if bitRateConvertErr != nil {
-					logger.PduSessLog.Errorln("Cannot get the unit of DLMBR, please check the settings in web console")
-					return bitRateConvertErr
-				}
-				// Session-AMBR is shared across non-GBR flows; it does not select a QFI.
-				newQER.GateStatus = &pfcptype.GateStatus{
-					ULGate: pfcptype.GateOpen,
-					DLGate: pfcptype.GateOpen,
-				}
-				newQER.MBR = &pfcptype.MBR{
-					ULMBR: bitRateKbpsULMBR,
-					DLMBR: bitRateKbpsDLMBR,
-				}
-				ambrQER = newQER
-			}
-			smContext.AMBRQerMap[currentUUID] = ambrQER.QERID
+		if err := smContext.ensureSessionAMBRQER(curDataPathNode.UPF); err != nil {
+			return err
 		}
 
 		logger.CtxLog.Traceln("Calculate ", curDataPathNode.UPF.PFCPAddr().String())
@@ -908,42 +876,10 @@ func (dataPath *DataPath) ActivateDcTunnelAndPDR(
 		logger.PduSessLog.Warn("No Create URR")
 	}
 
-	sessionRule := smContext.SelectedSessionRule()
-
 	// Activate PDR
 	for curDataPathNode := firstDPNode; curDataPathNode != nil; curDataPathNode = curDataPathNode.Next() {
-		var ambrQER *QER
-		currentUUID := curDataPathNode.UPF.uuid
-		if _, okCurrentId := smContext.AMBRQerMap[currentUUID]; !okCurrentId {
-			if newQER, err := curDataPathNode.UPF.AddQER(); err != nil {
-				logger.PduSessLog.Errorln("new QER failed")
-				return err
-			} else {
-				var bitRateKbpsULMBR uint64
-				var bitRateKbpsDLMBR uint64
-				var bitRateConvertErr error
-				bitRateKbpsULMBR, bitRateConvertErr = util.BitRateTokbps(sessionRule.AuthSessAmbr.Uplink)
-				if bitRateConvertErr != nil {
-					logger.PduSessLog.Errorln("Cannot get the unit of ULMBR, please check the settings in web console")
-					return bitRateConvertErr
-				}
-				bitRateKbpsDLMBR, bitRateConvertErr = util.BitRateTokbps(sessionRule.AuthSessAmbr.Downlink)
-				if bitRateConvertErr != nil {
-					logger.PduSessLog.Errorln("Cannot get the unit of DLMBR, please check the settings in web console")
-					return bitRateConvertErr
-				}
-				// Session-AMBR is shared across non-GBR flows; it does not select a QFI.
-				newQER.GateStatus = &pfcptype.GateStatus{
-					ULGate: pfcptype.GateOpen,
-					DLGate: pfcptype.GateOpen,
-				}
-				newQER.MBR = &pfcptype.MBR{
-					ULMBR: bitRateKbpsULMBR,
-					DLMBR: bitRateKbpsDLMBR,
-				}
-				ambrQER = newQER
-			}
-			smContext.AMBRQerMap[currentUUID] = ambrQER.QERID
+		if err := smContext.ensureSessionAMBRQER(curDataPathNode.UPF); err != nil {
+			return err
 		}
 
 		logger.CtxLog.Traceln("Calculate ", curDataPathNode.UPF.PFCPAddr().String())
@@ -1491,4 +1427,22 @@ func isGBRFlow(qos *models.Pcf_SMPolCtrl_QosData) bool {
 	}
 	_, ok := standardGbr5QIs[qos.Var5qi]
 	return ok
+}
+
+func (c *SMContext) ensureSessionAMBRQER(upf *UPF) error {
+	if _, ok := c.AMBRQerMap[upf.uuid]; ok {
+		return nil
+	}
+	rates, err := selectedSessionAMBRRates(c)
+	if err != nil {
+		return err
+	}
+	qer, err := upf.AddQER()
+	if err != nil {
+		return err
+	}
+	qer.GateStatus = &pfcptype.GateStatus{ULGate: pfcptype.GateOpen, DLGate: pfcptype.GateOpen}
+	qer.MBR = &pfcptype.MBR{ULMBR: uint64(rates.uplink.bps / 1000), DLMBR: uint64(rates.downlink.bps / 1000)}
+	c.AMBRQerMap[upf.uuid] = qer.QERID
+	return nil
 }

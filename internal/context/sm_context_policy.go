@@ -25,6 +25,20 @@ func (c *SMContext) ApplySessionRules(
 	if decision == nil {
 		return fmt.Errorf("SmPolicyDecision is nil")
 	}
+	for id, r := range decision.SessRules {
+		if r == nil || r.AuthSessAmbr == nil {
+			continue
+		}
+		if current := c.SessionRules[id]; current != nil &&
+			current.AuthSessAmbr != nil &&
+			current.AuthSessAmbr.Uplink == r.AuthSessAmbr.Uplink &&
+			current.AuthSessAmbr.Downlink == r.AuthSessAmbr.Downlink {
+			continue
+		}
+		if err := validateSessionAMBR(r.AuthSessAmbr); err != nil {
+			return fmt.Errorf("session rule %q Session-AMBR: %w", id, err)
+		}
+	}
 
 	for id, r := range decision.SessRules {
 		if r == nil {

@@ -579,7 +579,15 @@ func (p *Processor) HandlePDUSessionSMContextUpdate(
 			c.Render(http.StatusOK, openapi.MultipartRelatedRender{Data: response})
 			return
 		case *message.PDUSessModComplete:
+			if m.PDUSessionID() == uint8(smContext.PDUSessionID) && m.ProcedureTransactionID() == 0 &&
+				p.acknowledgeSessionAMBR(smContext.Ref, true, false, false) {
+				break
+			}
 			smContext.StopT3591()
+		case *message.PDUSessModCmdRej:
+			if m.PDUSessionID() == uint8(smContext.PDUSessionID) && m.ProcedureTransactionID() == 0 {
+				p.acknowledgeSessionAMBR(smContext.Ref, false, false, true)
+			}
 		case *message.PDUSessModRej:
 			smContext.StopT3591()
 		}
@@ -809,8 +817,10 @@ func (p *Processor) HandlePDUSessionSMContextUpdate(
 			HandlePDUSessionResourceModifyResponseTransfer(relatedBytes(body.BinaryDataN2SmInformation), smContext); err != nil {
 			smContext.Log.Errorf("Handle PDUSessionResourceModifyResponseTransfer failed: %+v", err)
 		}
+		p.acknowledgeSessionAMBR(smContext.Ref, false, err == nil, err != nil)
 		p.reportQosFlowFailures(smContext)
 	case models.Smf_PDUSess_N2SmInfoType_PDU_RES_MOD_FAIL:
+		p.acknowledgeSessionAMBR(smContext.Ref, false, false, true)
 		if err = smf_context.HandlePDUSessionResourceModifyUnsuccessfulTransfer(
 			relatedBytes(body.BinaryDataN2SmInformation), smContext); err != nil {
 			smContext.Log.Errorf("Handle PDUSessionResourceModifyUnsuccessfulTransfer failed: %+v", err)

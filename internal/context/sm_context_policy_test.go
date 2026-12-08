@@ -345,6 +345,55 @@ func TestApplySessionRules(t *testing.T) {
 	}
 }
 
+func TestApplySessionRulesValidatesChangedSessionAMBRBeforeMutation(t *testing.T) {
+	initConfig()
+	sm := smf_context.NewSMContext("imsi-208930000000099", 10)
+	t.Cleanup(func() { smf_context.RemoveSMContext(sm.Ref) })
+	sm.SessionRules = map[string]*smf_context.SessionRule{
+		"session": smf_context.NewSessionRule(&models.Pcf_SMPolCtrl_SessionRule{
+			SessRuleId:   "session",
+			AuthSessAmbr: &models.Ambr{Uplink: "1 Mbps", Downlink: "1 Mbps"},
+		}),
+	}
+	sm.SelectedSessionRuleID = "session"
+	before := sm.SessionRules["session"]
+	err := sm.ApplySessionRules(&models.Pcf_SMPolCtrl_SmPolicyDecision{
+		SessRules: map[string]*models.Pcf_SMPolCtrl_SessionRule{
+			"session": {
+				SessRuleId:   "session",
+				AuthSessAmbr: &models.Ambr{Uplink: "125001 bps", Downlink: "1 Mbps"},
+			},
+		},
+	})
+	require.Error(t, err)
+	require.Same(t, before, sm.SessionRules["session"])
+	require.Equal(t, "1 Mbps", sm.SessionRules["session"].AuthSessAmbr.Uplink)
+}
+
+func TestApplySessionRulesPreservesUnchangedLegacySessionAMBR(t *testing.T) {
+	legacy := &models.Ambr{Uplink: "125001 bps", Downlink: "1 Mbps"}
+	initConfig()
+	sm := smf_context.NewSMContext("imsi-208930000000100", 10)
+	t.Cleanup(func() { smf_context.RemoveSMContext(sm.Ref) })
+	sm.SessionRules = map[string]*smf_context.SessionRule{
+		"session": smf_context.NewSessionRule(&models.Pcf_SMPolCtrl_SessionRule{
+			SessRuleId:   "session",
+			AuthSessAmbr: legacy,
+		}),
+	}
+	sm.SelectedSessionRuleID = "session"
+	err := sm.ApplySessionRules(&models.Pcf_SMPolCtrl_SmPolicyDecision{
+		SessRules: map[string]*models.Pcf_SMPolCtrl_SessionRule{
+			"session": {
+				SessRuleId:   "session",
+				AuthSessAmbr: &models.Ambr{Uplink: "125001 bps", Downlink: "1 Mbps"},
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, legacy.Uplink, sm.SessionRules["session"].AuthSessAmbr.Uplink)
+}
+
 func TestApplyPccRules(t *testing.T) {
 	testCases := []struct {
 		name             string

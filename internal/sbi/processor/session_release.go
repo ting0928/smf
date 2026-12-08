@@ -16,6 +16,7 @@ func (p *Processor) RemoveSMContextFromAllNF(smContext *smf_context.SMContext, s
 	if smf_context.GetSMContextByRef(smContext.Ref) != smContext {
 		return
 	}
+	p.cancelSessionAMBR(smContext.Ref)
 	work := p.queueSMContextRelease(smContext, sendNotification)
 	if work.removalScheduled || time.Now().Before(work.retryAt) {
 		return

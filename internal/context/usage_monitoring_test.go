@@ -17,6 +17,14 @@ func umDecision(umID string, threshold int64) *models.Pcf_SMPolCtrl_SmPolicyDeci
 	}
 }
 
+func umTimeDecision(umID string, threshold int32) *models.Pcf_SMPolCtrl_SmPolicyDecision {
+	return &models.Pcf_SMPolCtrl_SmPolicyDecision{
+		UmDecs: map[string]*models.Pcf_SMPolCtrl_UsageMonitoringData{
+			umID: {UmId: umID, TimeThreshold: threshold},
+		},
+	}
+}
+
 // monitoringUrrs returns, for each anchor PDR of the activated data paths, the monitoring URRs
 // attached to it, and whether at least one anchor PDR was seen.
 func monitoringUrrs(t *testing.T, sm *smf_context.SMContext) (map[*smf_context.PDR][]*smf_context.URR, bool) {
@@ -145,4 +153,13 @@ func TestApplyUsageMonitoring(t *testing.T) {
 			require.Empty(t, urrs)
 		}
 	})
+	t.Run("time threshold unsupported by gtp5g", func(t *testing.T) {
+		sm := newContext(t, "3F", "um1")
+		sm.ApplyUsageMonitoring(umTimeDecision("um1", 60))
+		pdrs, _ := monitoringUrrs(t, sm)
+		for _, urrs := range pdrs {
+			require.Empty(t, urrs)
+		}
+	})
+
 }

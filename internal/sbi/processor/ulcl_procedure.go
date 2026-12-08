@@ -40,6 +40,9 @@ func (p *Processor) AddPDUSessionAnchorAndULCL(smContext *context.SMContext) err
 			if err = bpMGR.ActivatingPath.ActivateTunnelAndPDR(smContext, 255, bindings...); err != nil {
 				return err
 			}
+			// ApplyUsageMonitoring runs before this path is activated. Attach the
+			// existing monitoring URR before establishing any PFCP session.
+			smContext.AttachUsageMonitoringToPath(bpMGR.ActivatingPath)
 			// N1N2MessageTransfer Here
 
 			// Establish PSA2

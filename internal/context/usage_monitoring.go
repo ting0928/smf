@@ -8,9 +8,10 @@ import (
 // Usage monitoring control (UMC), TS 29.512 clause 4.2.6.5.3.
 //
 // The PCF provides the thresholds in the umDecs of an SM policy decision and refers to the
-// session-level one from the refUmData of the session rule. The SMF installs, on every UPF that
-// anchors the PDU session, one URR measuring the volume of the whole session (all PDRs of the
-// session on that UPF) and reports its usage to the PCF when the threshold is reached.
+// session-level one from the refUmData of the session rule. With ULCL enabled, the first UPF
+// on each path meters its traffic. Paths that share that UPF share one volume counter.
+// Without ULCL, the session is metered at the anchors. Separate metering UPFs apply the
+// threshold independently.
 //
 // The monitoring URRs are kept apart from the URRs used for charging: they have their own URR IDs
 // and no ChargingInfo, so the charging procedures ignore their usage reports.
@@ -63,12 +64,9 @@ func (c *SMContext) MonitoringUmID(urrID uint32) (string, bool) {
 	return umID, ok
 }
 
-// ApplyUsageMonitoring records the usage monitoring data of an SM policy decision and installs
-// the session-level monitoring URR referred to by the selected session rule on the anchor UPFs
-// of every activated data path. It must be called after the session rules and PCC rules of the
-// decision are applied, before the PFCP session is established or modified. Calling it again is
-// harmless: URRs already attached to a PDR are not attached twice, and a changed threshold
-// updates the URR.
+// ApplyUsageMonitoring records the usage monitoring data of an SM policy decision and binds
+// the selected session rule's monitoring URR to the live data paths. Call it after applying
+// the session and PCC rules and before establishing or modifying the PFCP session.
 func (c *SMContext) ApplyUsageMonitoring(decision *models.Pcf_SMPolCtrl_SmPolicyDecision) {
 	if decision == nil || !c.UmcSupported() {
 		return
@@ -98,8 +96,15 @@ func (c *SMContext) ApplyUsageMonitoring(decision *models.Pcf_SMPolCtrl_SmPolicy
 		}
 		return
 	}
+	if umData.TimeThreshold > 0 {
+		// The pinned gtp5g kernel has no TIMTH trigger, Time Threshold netlink
+		// attribute, or duration measurement in usage reports. Never turn this
+		// model field into a stand-in timer or advertise time support.
+		c.Log.Warnf("UMC: TimeThreshold %d seconds for usage monitoring data [%s] is unsupported by gtp5g; ignoring it",
+			umData.TimeThreshold, umID)
+	}
 	if umData.VolumeThreshold <= 0 {
-		// Only the total volume threshold is supported (no UL/DL-only or time thresholds).
+		// Only the total volume threshold is supported (no UL/DL-only threshold).
 		c.Log.Warnf("UMC: usage monitoring data [%s] has no total volume threshold", umID)
 		return
 	}
@@ -118,55 +123,70 @@ func (c *SMContext) ApplyUsageMonitoring(decision *models.Pcf_SMPolCtrl_SmPolicy
 	}
 
 	for _, dataPath := range c.Tunnel.DataPathPool {
-		if dataPath == nil || !dataPath.Activated {
-			continue
-		}
-		for node := dataPath.FirstDPNode; node != nil; node = node.Next() {
-			if node.IsAnchorUPF() {
-				c.installMonitoringUrr(node, umID, urrID, threshold)
-			}
-		}
+		c.bindUsageMonitoringToPath(dataPath, umID, urrID, threshold)
 	}
 }
 
-// installMonitoringUrr creates (or updates) the monitoring URR on the UPF of node and attaches
-// it to the PDRs of node that do not have it yet.
-func (c *SMContext) installMonitoringUrr(node *DataPathNode, umID string, urrID uint32, threshold uint64) {
-	upfID := node.UPF.UUID()
-	urr := c.GetUrrRule(upfID, urrID)
-	if urr == nil {
-		var err error
-		urr, err = node.UPF.AddURR(urrID,
-			// Measured after QoS enforcement. MNOP (packet counts) also keeps the URR from being
-			// mistaken for a charging URR (IsChargingRelatedUrr).
-			NewMeasureInformation(true, false),
-			newTotalVolumeThreshold(threshold))
-		if err != nil {
-			c.Log.Errorf("UMC: add URR[%d] on UPF[%s]: %v", urrID, upfID, err)
-			return
+func (c *SMContext) bindUsageMonitoringToPath(path *DataPath, umID string, urrID uint32, threshold uint64) {
+	if path == nil || !path.Activated || path.FirstDPNode == nil {
+		return
+	}
+	if _, retiring := c.DataPathToBeRemoved[path.PathID]; retiring {
+		return
+	}
+
+	node := path.FirstDPNode
+	if !GetSelf().ULCLSupport {
+		for !node.IsAnchorUPF() {
+			node = node.Next()
 		}
-		urr = c.RegisterUrr(upfID, urr)
-		c.Log.Infof("UMC: install monitoring URR[%d] for usage monitoring data [%s] on UPF[%s], "+
-			"volume threshold %d bytes", urrID, umID, upfID, threshold)
-	} else if urr.VolumeThreshold != threshold {
+	}
+	upfID := node.UPF.UUID()
+	var urr *URR
+	for _, tunnel := range []*GTPTunnel{node.UpLinkTunnel, node.DownLinkTunnel} {
+		if tunnel == nil {
+			continue
+		}
+		for _, pdrs := range [...][]*PDR{{tunnel.PDR}, tunnel.AdditionalPDRs} {
+			for _, pdr := range pdrs {
+				if pdr == nil || pdr.Disabled || pdr.State == RULE_REMOVE {
+					continue
+				}
+				if urr == nil {
+					urr = c.GetUrrRule(upfID, urrID)
+					if urr == nil {
+						var err error
+						urr, err = node.UPF.AddURR(urrID,
+							// Measure after QoS enforcement. MNOP distinguishes this URR from charging.
+							NewMeasureInformation(true, false),
+							newTotalVolumeThreshold(threshold))
+						if err != nil {
+							c.Log.Errorf("UMC: add URR[%d] on UPF[%s]: %v", urrID, upfID, err)
+							return
+						}
+						urr = c.RegisterUrr(upfID, urr)
+						c.Log.Infof("UMC: install monitoring URR[%d] for usage monitoring data [%s] on UPF[%s], "+
+							"volume threshold %d bytes", urrID, umID, upfID, threshold)
+					}
+				}
+				if !pdrHasUrr(pdr, urrID) {
+					c.PDRAppendURRs(upfID, pdr, []*URR{urr})
+					if pdr.State == RULE_CREATE {
+						pdr.State = RULE_UPDATE
+					}
+				}
+			}
+		}
+	}
+
+	// New references can restore a shared URR from RULE_REMOVE. Set its pending update afterward.
+	if urr != nil && urr.VolumeThreshold != threshold {
 		urr.VolumeThreshold = threshold
 		if c.GetUrrState(upfID, urrID) == RULE_CREATE {
 			c.SetUrrState(upfID, urrID, RULE_UPDATE)
 		}
 		c.Log.Infof("UMC: update monitoring URR[%d] for usage monitoring data [%s] on UPF[%s], "+
 			"volume threshold %d bytes", urrID, umID, upfID, threshold)
-	}
-
-	for _, tunnel := range []*GTPTunnel{node.UpLinkTunnel, node.DownLinkTunnel} {
-		if tunnel == nil {
-			continue
-		}
-		pdrs := append([]*PDR{tunnel.PDR}, tunnel.AdditionalPDRs...)
-		for _, pdr := range pdrs {
-			if pdr != nil && !pdrHasUrr(pdr, urrID) {
-				c.PDRAppendURRs(upfID, pdr, []*URR{urr})
-			}
-		}
 	}
 }
 

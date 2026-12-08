@@ -82,3 +82,38 @@ func TestApplySessionAmbr(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestApplySessionAmbrUsesExactFractionalRatesForFreshAndModifiedPaths(t *testing.T) {
+	sm := newTIPolicyContext(t)
+	sm.SelectedSessionRule().AuthSessAmbr.Uplink = "0.125 Mbps"
+	sm.SelectedSessionRule().AuthSessAmbr.Downlink = "1.5 Mbps"
+	installDefault(t, sm)
+	qers := sessionAmbrQERs(t, sm)
+	for _, qer := range qers {
+		require.Equal(t, uint64(125), qer.MBR.ULMBR)
+		require.Equal(t, uint64(1500), qer.MBR.DLMBR)
+	}
+
+	sm.SelectedSessionRule().AuthSessAmbr.Uplink = "1.5 Mbps"
+	sm.SelectedSessionRule().AuthSessAmbr.Downlink = "0.125 Mbps"
+	changed, err := sm.ApplySessionAmbr()
+	require.NoError(t, err)
+	require.True(t, changed)
+	for _, qer := range qers {
+		require.Equal(t, uint64(1500), qer.MBR.ULMBR)
+		require.Equal(t, uint64(125), qer.MBR.DLMBR)
+	}
+}
+
+func TestApplySessionAmbrIgnoresUnchangedLegacyUnrepresentableRate(t *testing.T) {
+	sm := newTIPolicyContext(t)
+	sm.SelectedSessionRule().AuthSessAmbr.Uplink = "125 Kbps"
+	sm.SelectedSessionRule().AuthSessAmbr.Downlink = "125 Kbps"
+	installDefault(t, sm)
+	sm.SelectedSessionRule().AuthSessAmbr.Uplink = "125001 bps"
+	sm.SelectedSessionRule().AuthSessAmbr.Downlink = "125001 bps"
+
+	changed, err := sm.ApplySessionAmbr()
+	require.NoError(t, err)
+	require.False(t, changed)
+}

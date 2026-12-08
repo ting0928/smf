@@ -29,9 +29,10 @@ type Processor struct {
 	retrySlotCh      chan struct{}
 	retryKickCh      chan struct{}
 	// retryBudget overrides factory Charging.RetryBudget when non-zero (tests).
-	retryBudget      time.Duration
-	activePFCPMu     sync.RWMutex
-	activePFCPClient ActivePFCPClient
+	retryBudget       time.Duration
+	activePFCPMu      sync.RWMutex
+	activePFCPClient  ActivePFCPClient
+	sessionAMBRQueues sync.Map // map[SMContext.Ref]*sessionAMBRModificationQueue
 }
 
 func NewProcessor(smf ProcessorSmf) (*Processor, error) {
